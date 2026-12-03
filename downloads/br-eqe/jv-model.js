@@ -4,10 +4,20 @@
   else root.JVModel = api;
 })(typeof globalThis === 'undefined' ? this : globalThis, function () {
   'use strict';
-  function selection(data, type, key) {
-    return data.records.filter(r => type === 'all' || (type === 'date' ? r.date === key : type === 'group' ? r.group === key : r.id === key))
+  function sourceRecords(data, source) {
+    const batch = data.newBatch?.records || [];
+    return source === 'new' ? batch : source === 'combined' ? [...data.records, ...batch] : data.records;
+  }
+  function selection(data, type, key, source) {
+    const pool = sourceRecords(data, source);
+    const rows = pool.filter(r => type === 'all' || (type === 'date' ? r.date === key : type === 'group' ? r.group === key : (r.scopeId || r.id) === key))
       .sort((a, b) => data.dates.findIndex(d => d.label === a.date) - data.dates.findIndex(d => d.label === b.date)
         || data.groups.indexOf(a.group) - data.groups.indexOf(b.group));
+    if (type === 'date' && rows.length && data.dates.some(d => d.label === key && !d.standalone)) {
+      const controls = new Set(data.dates.filter(d => d.standalone).map(d => d.label));
+      rows.push(...pool.filter(r => controls.has(r.date)));
+    }
+    return rows;
   }
   function atVoltage(curve, value) {
     if (value < curve.x[0] || value > curve.x[curve.x.length-1]) return null;
@@ -23,9 +33,38 @@
   function displayY(curve, scale) {
     return scale === 'log' ? curve.y.map(v => v === 0 ? null : Math.abs(v)) : curve.y.slice();
   }
+  const normalizationVoltage = -.5;
+  function normalizedCurve(curve) {
+    const divisor = Math.abs(atVoltage(curve, normalizationVoltage) ?? 0);
+    if (!Number.isFinite(divisor) || divisor <= 0) throw new Error('没有可用的 −0.5 V 归一化基准');
+    return { ...curve, y: curve.y.map(value => value/divisor), divisor };
+  }
   function visible(records, state) {
     return records.flatMap(record => record.curves.map(curve => ({ record, curve })))
       .filter(({ curve }) => (state.mode === 'both' || state.mode === curve.mode) && !state.hidden.has(curve.id));
   }
-  return { selection, atVoltage, displayY, visible };
+  function means(entries, normalized = false) {
+    const buckets = new Map();
+    for (const { record, curve } of entries) {
+      const key = record.id+'|'+curve.mode;
+      if (!buckets.has(key)) buckets.set(key, { record, mode: curve.mode, devices: new Map() });
+      const devices = buckets.get(key).devices;
+      if (!devices.has(curve.deviceKey)) devices.set(curve.deviceKey, []);
+      devices.get(curve.deviceKey).push(normalized ? normalizedCurve(curve) : curve);
+    }
+    const average = values => values.reduce((sum, value) => sum+value, 0)/values.length;
+    const results = [];
+    for (const [id, { record, mode, devices }] of buckets) {
+      const deviceCurves = [...devices.values()];
+      const curves = deviceCurves.flat();
+      const low = Math.max(...curves.map(c => c.x[0]));
+      const high = Math.min(...curves.map(c => c.x.at(-1)));
+      if (low >= high) continue;
+      const x = [...new Set(curves.flatMap(c => c.x.filter(v => v >= low && v <= high)))].sort((a, b) => a-b);
+      const y = x.map(voltage => average(deviceCurves.map(points => average(points.map(c => atVoltage(c, voltage))))));
+      results.push({ id, record, mode, x, y, deviceCount: devices.size, pointCount: curves.length });
+    }
+    return results;
+  }
+  return { sourceRecords, selection, atVoltage, displayY, visible, means, normalizedCurve, normalizationVoltage };
 });
