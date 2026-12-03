@@ -27,6 +27,7 @@
     messages: [],
     view: "JV",
     chartMode: "raw",
+    jvScale: "log",
     rawPlotDirty: false,
     plotReady: false,
     plotClickBound: false,
@@ -72,7 +73,6 @@
     toggleAllButton: document.getElementById("toggleAllButton"),
     recognitionBody: document.getElementById("recognitionBody"),
     scaleControl: document.getElementById("scaleControl"),
-    scaleSelect: document.getElementById("scaleSelect"),
     downloadTxtButton: document.getElementById("downloadTxtButton"),
     darkFitButton: document.getElementById("darkFitButton"),
     downloadExcelButton: document.getElementById("downloadExcelButton"),
@@ -344,7 +344,7 @@
   }
 
   function gradientScore(dataset) {
-    if (state.view === "JV" && elements.scaleSelect.value === "log") {
+    if (state.view === "JV" && state.jvScale === "log") {
       return median(dataset.y.map((value) => Math.abs(value)).filter((value) => value > 0));
     }
     return median(dataset.y);
@@ -879,7 +879,7 @@
 
   function plotLayout(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && elements.scaleSelect.value === "log";
+    const useLog = isJV && state.jvScale === "log";
     const title = elements.chartTitle.value.trim() || (isJV ? "JV characteristics" : "EQE spectrum");
     const gradientMode = gradientEligible(datasets);
     const geometry = plotGeometry(datasets, exportMode);
@@ -971,7 +971,7 @@
 
   function coordinateAnnotationMetrics(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && elements.scaleSelect.value === "log";
+    const useLog = isJV && state.jvScale === "log";
     const { margin: margins, width, height } = plotGeometry(datasets, exportMode);
     const xAxis = xAxisSettings(datasets, isJV, exportMode);
     const yAxis = yAxisSettings(datasets, isJV, useLog, exportMode);
@@ -1194,7 +1194,7 @@
   function coordinateAnnotations(datasets, exportMode) {
     const marks = visibleCoordinateMarks(datasets);
     if (!marks.length) return [];
-    const useLog = state.view === "JV" && elements.scaleSelect.value === "log";
+    const useLog = state.view === "JV" && state.jvScale === "log";
     const sizeScale = coordinateSizeScale();
     const offsets = coordinateAnnotationOffsets(marks, datasets, exportMode, sizeScale);
 
@@ -1364,7 +1364,7 @@
 
   function buildTraces(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && elements.scaleSelect.value === "log";
+    const useLog = isJV && state.jvScale === "log";
     const traces = plottedDatasets(datasets).map((dataset) => {
       const style = curveStyle(dataset);
       return {
@@ -1574,7 +1574,7 @@
       elements.exportFormatField.hidden = kind !== "image";
       elements.exportHint.hidden = false;
       elements.exportHint.textContent = kind === "image" ? "导出当前拟合视图，包含实测、拟合及已显示的分量曲线。" : "包含带符号的电压、实测电流、拟合电流、各分量及残差。";
-      elements.exportFileName.value = window.JVEQEDarkFit.exportTitle();
+      elements.exportFileName.value = window.JVEQEDarkFit.exportTitle({ image: kind === "image" });
       syncExportFolderUI();
       elements.exportDialog.showModal();
       window.setTimeout(() => { elements.exportFileName.focus(); elements.exportFileName.select(); }, 0);
@@ -1599,7 +1599,7 @@
       ? "这是交给 Origin Skill 的数据与作图配方，不是图片。Skill 会据此生成含图页的 .opju；如需 PNG/SVG，请点击“导出图片”。"
       : "";
     elements.exportFileName.value = kind === "image"
-      ? chartTitle
+      ? `${chartTitle}${state.view === "JV" && state.jvScale === "linear" ? "_线性" : ""}`
       : (kind === "origin-bundle" ? `${state.view}_Origin作图_${date}` : `${state.view}_数据_${date}`);
     syncExportFolderUI();
     elements.exportDialog.showModal();
@@ -1688,7 +1688,7 @@
 
   function buildOriginRecipe(datasets) {
     const isJV = state.view === "JV";
-    const useLog = isJV && elements.scaleSelect.value === "log";
+    const useLog = isJV && state.jvScale === "log";
     const xAxis = xAxisSettings(datasets, isJV, true);
     const yAxis = yAxisSettings(datasets, isJV, useLog, true);
     const ordered = plottedDatasets(datasets);
@@ -1921,7 +1921,11 @@
     renderCurveList();
     renderPlot();
   });
-  elements.scaleSelect.addEventListener("change", renderPlot);
+  elements.scaleControl.addEventListener("change", event => {
+    state.jvScale = event.target.value;
+    renderCurveList();
+    renderPlot();
+  });
   elements.chartTitle.addEventListener("change", renderPlot);
   elements.darkFitButton.addEventListener("click", () => {
     if (state.chartMode === "fit") return;

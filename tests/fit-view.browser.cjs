@@ -78,8 +78,6 @@ function current(voltage) {
     await page.locator("#chartTitleEditor summary").click();
     await page.locator("#chartTitle").fill("我的 JV 原图");
     await page.locator("#chartTitle").press("Tab");
-    await page.locator("#plot").evaluate(plot => Plotly.relayout(plot, { "xaxis.range": [-0.3, 0.2] }));
-    const rawSnapshot = await page.locator("#plot").evaluate(plot => JSON.stringify({ data: plot.data.map(({ name, x, y, line, visible }) => ({ name, x, y, line, visible })), range: plot.layout.xaxis.range }));
 
     // Folder selection happens before rendering images; cancellation saves nothing.
     await page.evaluate(() => { window.__cancelNextFolderPick = true; window.__imageGenerationCalls = 0; const original = Plotly.toImage; Plotly.toImage = (...args) => { window.__imageGenerationCalls++; return original(...args); }; });
@@ -95,6 +93,17 @@ function current(voltage) {
     assert.equal(await page.locator("#exportFolderName").textContent(), "测试导出文件夹");
     await page.locator("#exportDialog").screenshot({ path: path.join(root, "tmp/export-folder-dialog.png") });
     await page.locator("#cancelExportButton").click();
+    const jvScale = page.getByRole("group", { name: "JV 纵轴", exact: true });
+    await jvScale.getByText("线性 J", { exact: true }).click();
+    const linearJV = await page.locator("#plot").evaluate(plot => ({ type: plot.layout.yaxis.type, measured: plot.data.find(trace => trace.name === "DMF1-1 · dark").y }));
+    assert.equal(linearJV.type, "linear");
+    assert.deepEqual(linearJV.measured, datasets[0].y, "linear JV preserves signed values and zero");
+    const rawLinearSVG = await saveFromToolbar("#downloadPngButton", "raw-linear", "svg");
+    assert.match(rawLinearSVG.toString("utf8"), /Current density, J /);
+    await jvScale.getByText("对数 |J|", { exact: true }).click();
+    assert.equal(await page.locator("#plot").evaluate(plot => plot.layout.yaxis.type), "log");
+    await page.locator("#plot").evaluate(plot => Plotly.relayout(plot, { "xaxis.range": [-0.3, 0.2] }));
+    const rawSnapshot = await page.locator("#plot").evaluate(plot => JSON.stringify({ data: plot.data.map(({ name, x, y, line, visible }) => ({ name, x, y, line, visible })), range: plot.layout.xaxis.range }));
     const workbook = await saveFromToolbar("#downloadExcelButton", "raw-workbook", "xlsx");
     assert.equal(workbook.subarray(0, 2).toString(), "PK");
     const originZIP = await saveFromToolbar("#downloadOriginBundleButton", "raw-origin", "zip");
@@ -158,6 +167,17 @@ function current(voltage) {
     assert.deepEqual(exportedLabels, legendLabels);
     assert.match(svg.toString("utf8"), /Voltage \(V\)/);
     assert.match(svg.toString("utf8"), /\|J\| \(A\/cm²\)/);
+    const fitScale = page.getByRole("group", { name: "拟合图纵轴", exact: true });
+    await fitScale.getByText("线性 J", { exact: true }).click();
+    const linearFit = await fitPlot.evaluate(plot => ({ type: plot.layout.yaxis.type, series: plot.data.map(trace => trace.y) }));
+    assert.equal(linearFit.type, "linear");
+    assert.deepEqual(linearFit.series[0], datasets[0].y);
+    assert.ok(linearFit.series.every(series => series[0] < 0 && series[50] === 0));
+    const linearFitSVG = await saveFromToolbar("#downloadPngButton", "fit-linear", "svg");
+    assert.match(linearFitSVG.toString("utf8"), />J \(A\/cm²\)<\/text>/);
+    assert.deepEqual(await fitPlot.locator(".legendtext").allTextContents(), legendLabels);
+    await fitScale.getByText("对数 |J|", { exact: true }).click();
+    assert.equal(await fitPlot.evaluate(plot => plot.layout.yaxis.type), "log");
     const png = await saveFromToolbar("#downloadPngButton", "fit-chart", "png");
     assert.equal(png.readUInt32BE(16), 3200);
 

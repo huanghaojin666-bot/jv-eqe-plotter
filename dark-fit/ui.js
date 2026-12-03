@@ -40,7 +40,13 @@
           <p id="dfStatus" role="status" aria-live="polite">请选择一条暗电流曲线。</p>
         </div>
         <section class="df-results">
-          <div class="df-view-controls"><label>显示<select id="dfScale"><option value="log">对数 |J|</option><option value="linear">线性 J</option></select></label><label class="df-check"><input id="dfComponents" type="checkbox" checked>显示分量</label><span id="dfResultLabel">待拟合</span></div>
+          <div class="df-view-controls">
+            <div id="dfScale" class="axis-scale" role="group" aria-label="拟合图纵轴">
+              <label class="axis-scale-option"><input id="dfScaleLog" type="radio" name="fitScale" value="log" checked><span>对数 |J|</span></label>
+              <label class="axis-scale-option"><input type="radio" name="fitScale" value="linear"><span>线性 J</span></label>
+            </div>
+            <label class="df-check"><input id="dfComponents" type="checkbox" checked>显示分量</label><span id="dfResultLabel">待拟合</span>
+          </div>
           <div id="dfPlot" class="df-plot"></div>
           <div id="dfResidual" class="df-residual"></div>
           <div id="dfResultDetails" hidden>
@@ -165,6 +171,7 @@
   }
   function currentSeries() { return state.display?.series || state.display?.fit?.series; }
   function plotLayout({ residual = false, exportMode = false } = {}) {
+    const useLog = !residual && $("dfScaleLog").checked;
     const margin = residual ? { l: 88, r: 25, t: 24, b: 55 }
       : exportMode ? { l: 130, r: 60, t: 90, b: 100 }
         : { l: 88, r: 25, t: 24, b: 74 };
@@ -174,7 +181,7 @@
       paper_bgcolor: "#fff", plot_bgcolor: "#fff", hovermode: "closest",
       font: { family: "Arial, Microsoft YaHei UI, sans-serif", color: "#172d4b", size: 12 },
       xaxis: { title: { text: "Voltage (V)" }, showline: true, mirror: true, ticks: "outside", zeroline: true, gridcolor: "#e8edf4" },
-      yaxis: { title: { text: residual ? "有符号残差 (A/cm²)" : $("dfScale").value === "log" ? "|J| (A/cm²)" : "J (A/cm²)" }, type: !residual && $("dfScale").value === "log" ? "log" : "linear", nticks: 7, showline: true, mirror: true, ticks: "outside", zeroline: true, gridcolor: "#e8edf4", exponentformat: "power" },
+      yaxis: { title: { text: residual ? "有符号残差 (A/cm²)" : useLog ? "|J| (A/cm²)" : "J (A/cm²)" }, type: useLog ? "log" : "linear", nticks: 7, showline: true, mirror: true, ticks: "outside", zeroline: true, gridcolor: "#e8edf4", exponentformat: "power" },
       legend: {
         orientation: "v", x: 0.04, xanchor: "left", y: 0.98, yanchor: "top",
         bgcolor: "rgba(255,255,255,0)", borderwidth: 0,
@@ -190,12 +197,13 @@
     if (!series && !dataset) return [];
     const x = series?.voltage || dataset.x;
     const values = series?.measured || dataset.y;
-    const view = y => $("dfScale").value === "log" ? y.map(value => Math.abs(value) || null) : y;
+    const useLog = $("dfScaleLog").checked;
+    const view = values => useLog ? values.map(value => Math.abs(value) || null) : values;
     const traces = [{
       x, y: view(values), name: html(state.datasetDisplayLabel(dataset) || "实测"),
       type: "scatter", mode: "markers",
       marker: { symbol: "circle-open", color: "#255d87", size: 6, line: { width: 1.4 } },
-      hovertemplate: "V=%{x:.4g} V<br>|J|/J=%{y:.4e}<extra>%{fullData.name}</extra>"
+      hovertemplate: `V=%{x:.4g} V<br>${useLog ? "|J|" : "J"}=%{y:.4e}<extra>%{fullData.name}</extra>`
     }];
     if (series) {
       traces.push({ x, y: view(series.fitted), name: "J_Fitted", mode: "lines", line: { color: "#ed2525", dash: "solid", width: 2.5 } });
@@ -235,9 +243,10 @@
     $("dfEvaluate").disabled = !canEvaluate || state.busy;
     renderPlot();
   }
-  function exportTitle() {
+  function exportTitle({ image = false } = {}) {
     const name = state.input?.dataset?.label || "暗电流";
-    return `${name.replace(/[<>:"/\\|?*]/g, "_")}_暗电流${state.manual ? "_手动预览" : "_拟合"}`;
+    const scaleSuffix = image && !$("dfScaleLog").checked ? "_线性" : "";
+    return `${name.replace(/[<>:"/\\|?*]/g, "_")}_暗电流${state.manual ? "_手动预览" : "_拟合"}${scaleSuffix}`;
   }
   function exportError(error) { if (error?.name !== "AbortError") status(`导出失败：${error.message}`, true); }
   async function download(blob, extension, fileName, saveTarget) {
@@ -259,7 +268,7 @@
   }
   async function exportImage(format, fileName, saveTarget) {
     if (!state.display) return;
-    const destinationName = fileName || `${exportTitle()}.${format}`;
+    const destinationName = fileName || `${exportTitle({ image: true })}.${format}`;
     try { saveTarget ||= await state.prepareSave?.(destinationName); }
     catch (error) { exportError(error); return; }
     const target = document.createElement("div");

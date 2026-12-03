@@ -535,8 +535,7 @@ main {
   margin-top: 22px;
 }
 
-.filter-block label,
-.compact-control span {
+.filter-block label {
   display: block;
   margin-bottom: 8px;
   color: var(--muted);
@@ -759,19 +758,47 @@ select {
   align-items: end;
 }
 
-.compact-control {
-  width: 94px;
+.axis-scale {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
 }
 
-.compact-control span {
-  margin-bottom: 3px;
+.axis-scale .axis-scale-option {
+  display: block;
+  position: relative;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
-.compact-control select {
-  min-height: 38px;
-  padding-top: 6px;
-  padding-bottom: 6px;
+.axis-scale-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.axis-scale-option span {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 5px;
+  color: var(--muted);
   font-size: 13px;
+  font-weight: 650;
+}
+
+.axis-scale-option input:checked + span {
+  color: white;
+  background: var(--green);
+}
+
+.axis-scale-option input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
 }
 
 .chart-title-row {
@@ -1468,10 +1495,6 @@ footer {
 
   .coordinate-tip {
     margin: 0;
-  }
-
-  .compact-control {
-    width: 100%;
   }
 
   .chart-title-row {
