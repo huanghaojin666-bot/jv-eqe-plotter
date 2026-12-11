@@ -1,5 +1,5 @@
 .dark-fit-inline{margin-top:20px;min-width:0;color:var(--ink)}
-.chart-panel.is-fit-view>.gradient-panel,.chart-panel.is-fit-view>.coordinate-panel,.chart-panel.is-fit-view>.plot-stage,.chart-panel.is-fit-view #scaleControl,.chart-panel.is-fit-view #downloadExcelButton,.chart-panel.is-fit-view #openOriginButton,.chart-panel.is-fit-view #downloadOriginBundleButton{display:none}
+.chart-panel.is-fit-view>.gradient-panel,.chart-panel.is-fit-view>.coordinate-panel,.chart-panel.is-fit-view>.plot-stage,.chart-panel.is-fit-view #scaleControl,.chart-panel.is-fit-view #sclcBranchControl,.chart-panel.is-fit-view #downloadExcelButton,.chart-panel.is-fit-view #openOriginButton,.chart-panel.is-fit-view #downloadOriginBundleButton{display:none}
 .chart-mode-switch{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px}
 .chart-mode-back{width:auto;cursor:pointer;border-bottom:1px solid transparent;color:var(--muted)}
 .chart-mode-option{margin-top:4px;padding:2px 0;border:0;border-bottom:1px solid transparent;background:transparent;font-size:16px;color:var(--muted);cursor:pointer;white-space:nowrap}
@@ -30,6 +30,7 @@
 .df-model{font-size:11px;color:var(--muted);line-height:1.8}
 .df-model p{overflow-wrap:anywhere}
 .df-view-controls{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.df-view-controls .sclc-branch{display:flex;align-items:center;gap:8px}
 .df-view-controls>span{margin-left:auto;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 .df-plot{height:520px}.df-residual{height:210px}
 .df-summary{display:flex;gap:12px 28px;flex-wrap:wrap;margin:15px 0}

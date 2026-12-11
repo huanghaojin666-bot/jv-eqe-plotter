@@ -28,6 +28,7 @@
     view: "JV",
     chartMode: "raw",
     jvScale: "log",
+    sclcBranch: "positive",
     rawPlotDirty: false,
     plotReady: false,
     plotClickBound: false,
@@ -73,6 +74,8 @@
     toggleAllButton: document.getElementById("toggleAllButton"),
     recognitionBody: document.getElementById("recognitionBody"),
     scaleControl: document.getElementById("scaleControl"),
+    sclcBranchControl: document.getElementById("sclcBranchControl"),
+    sclcBranch: document.getElementById("sclcBranch"),
     downloadTxtButton: document.getElementById("downloadTxtButton"),
     darkFitButton: document.getElementById("darkFitButton"),
     downloadExcelButton: document.getElementById("downloadExcelButton"),
@@ -344,7 +347,8 @@
   }
 
   function gradientScore(dataset) {
-    if (state.view === "JV" && state.jvScale === "log") {
+    if (state.view === "JV" && state.jvScale !== "linear") {
+      if (state.jvScale === "sclc") return median(dataset.y.filter((value, index) => sclcPoint(dataset.x[index], value)).map(Math.abs));
       return median(dataset.y.map((value) => Math.abs(value)).filter((value) => value > 0));
     }
     return median(dataset.y);
@@ -630,15 +634,34 @@
     return Math.min(2, Math.max(0.6, percentage / 100));
   }
 
+  function sclcActive() { return state.view === "JV" && state.jvScale === "sclc"; }
+
+  function sclcPoint(voltage, current, branch = state.sclcBranch) {
+    return Number.isFinite(voltage) && Number.isFinite(current) && current !== 0 &&
+      (branch === "negative" ? voltage < 0 : voltage > 0);
+  }
+
+  function sclcAxisValues(datasets, key) {
+    return datasets.flatMap(dataset => dataset[key].filter((_, index) => sclcPoint(dataset.x[index], dataset.y[index])));
+  }
+
+  function logAxisRange(values) {
+    const positive = values.map(Math.abs).filter(value => value > 0);
+    const low = positive.length ? Math.floor(Math.log10(Math.min(...positive))) : -12;
+    const high = positive.length ? Math.ceil(Math.log10(Math.max(...positive))) : 0;
+    return low === high ? [low - 1, high + 1] : [low, high];
+  }
+
   function xAxisSettings(datasets, isJV, exportMode) {
+    const sclc = isJV && sclcActive();
     const values = finiteValues(datasets, (dataset) => dataset.x);
     const minimum = values.length ? Math.min(...values) : (isJV ? -1 : 400);
     const maximum = values.length ? Math.max(...values) : (isJV ? 1 : 1600);
     const span = maximum - minimum || 1;
     const padding = isJV ? Math.max(0.02, span * 0.015) : 0;
-    return {
+    const axis = {
       title: {
-        text: isJV ? "<b>Voltage, V (V)</b>" : "<b>Wavelength, λ (nm)</b>",
+        text: sclc ? "<b>Voltage, |V| (V)</b>" : isJV ? "<b>Voltage, V (V)</b>" : "<b>Wavelength, λ (nm)</b>",
         standoff: exportMode ? 22 : 18,
         font: { size: exportMode ? 25 : 18, color: "#111111" }
       },
@@ -662,10 +685,14 @@
       zerolinewidth: 1.3,
       automargin: true
     };
+    if (!sclc) return axis;
+    const range = logAxisRange(sclcAxisValues(datasets, "x"));
+    delete axis.tickformat;
+    return { ...axis, type: "log", range, tick0: 0, dtick: Math.max(1, Math.ceil((range[1] - range[0]) / 8)), exponentformat: "power", zeroline: false };
   }
 
   function yAxisSettings(datasets, isJV, useLog, exportMode) {
-    const rawValues = finiteValues(datasets, (dataset) => dataset.y);
+    const rawValues = isJV && sclcActive() ? sclcAxisValues(datasets, "y") : finiteValues(datasets, (dataset) => dataset.y);
     const common = {
       showline: true,
       mirror: true,
@@ -683,10 +710,7 @@
     };
 
     if (isJV && useLog) {
-      const positive = rawValues.map(Math.abs).filter((value) => value > 0);
-      const minimum = positive.length ? Math.min(...positive) : 1e-12;
-      const maximum = positive.length ? Math.max(...positive) : 1;
-      const range = [Math.floor(Math.log10(minimum)), Math.ceil(Math.log10(maximum))];
+      const range = logAxisRange(rawValues);
       // Keep wide log ranges readable too: e.g. 10^-12..10^0 every two decades.
       const majorStep = Math.max(1, Math.ceil((range[1] - range[0]) / 8));
       return {
@@ -879,12 +903,13 @@
 
   function plotLayout(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && state.jvScale === "log";
+    const useLog = isJV && state.jvScale !== "linear";
     const title = elements.chartTitle.value.trim() || (isJV ? "JV characteristics" : "EQE spectrum");
     const gradientMode = gradientEligible(datasets);
     const geometry = plotGeometry(datasets, exportMode);
-    const coordinateAnnotationsList = datasets.length ? coordinateAnnotations(datasets, exportMode) : [{
-      text: "当前筛选条件下没有可见曲线",
+    const hasSclcPoints = !sclcActive() || datasets.some(dataset => dataset.x.some((voltage, index) => sclcPoint(voltage, dataset.y[index])));
+    const coordinateAnnotationsList = datasets.length && hasSclcPoints ? coordinateAnnotations(datasets, exportMode) : [{
+      text: datasets.length ? "此扫压分支没有可绘制的非零数据点，请切换分支" : "当前筛选条件下没有可见曲线",
       showarrow: false,
       xref: "paper",
       yref: "paper",
@@ -894,7 +919,7 @@
     }];
     return {
       title: {
-        text: exportMode ? `<b>${title}</b>` : "",
+        text: exportMode ? `<b>${title}${sclcActive() ? ` · SCLC ${state.sclcBranch === "negative" ? "反向" : "正向"}` : ""}</b>` : "",
         x: 0.06,
         xanchor: "left",
         y: 0.97,
@@ -971,7 +996,7 @@
 
   function coordinateAnnotationMetrics(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && state.jvScale === "log";
+    const useLog = isJV && state.jvScale !== "linear";
     const { margin: margins, width, height } = plotGeometry(datasets, exportMode);
     const xAxis = xAxisSettings(datasets, isJV, exportMode);
     const yAxis = yAxisSettings(datasets, isJV, useLog, exportMode);
@@ -989,7 +1014,7 @@
       innerHeight,
       xRange: xAxis.range,
       yRange: yAxis.range,
-      useLog
+      useLog, sclc: sclcActive()
     };
   }
 
@@ -999,7 +1024,8 @@
     const yValue = metrics.useLog ? Math.log10(Math.abs(rawY)) : rawY;
     const xSpan = metrics.xRange[1] - metrics.xRange[0] || 1;
     const ySpan = metrics.yRange[1] - metrics.yRange[0] || 1;
-    const xFraction = Math.min(1, Math.max(0, (rawX - metrics.xRange[0]) / xSpan));
+    const xValue = metrics.sclc ? Math.log10(Math.abs(rawX)) : rawX;
+    const xFraction = Math.min(1, Math.max(0, (xValue - metrics.xRange[0]) / xSpan));
     const yFraction = Math.min(1, Math.max(0, (yValue - metrics.yRange[0]) / ySpan));
     return {
       x: metrics.left + xFraction * metrics.innerWidth,
@@ -1192,9 +1218,11 @@
   }
 
   function coordinateAnnotations(datasets, exportMode) {
-    const marks = visibleCoordinateMarks(datasets);
+    const useLog = state.view === "JV" && state.jvScale !== "linear";
+    const sclc = sclcActive();
+    const marks = visibleCoordinateMarks(datasets).filter(({ dataset, index }) => sclc
+      ? sclcPoint(dataset.x[index], dataset.y[index]) : !useLog || Math.abs(dataset.y[index]) > 0);
     if (!marks.length) return [];
-    const useLog = state.view === "JV" && state.jvScale === "log";
     const sizeScale = coordinateSizeScale();
     const offsets = coordinateAnnotationOffsets(marks, datasets, exportMode, sizeScale);
 
@@ -1208,7 +1236,7 @@
         const offset = offsets.get(`${mark.datasetId}:${mark.index}`);
         return {
           name: `coordinate:${mark.datasetId}:${mark.index}`,
-          x: dataset.x[mark.index],
+          x: sclc ? Math.log10(Math.abs(dataset.x[mark.index])) : dataset.x[mark.index],
           y: plottedY,
           xref: "x",
           yref: "y",
@@ -1250,7 +1278,8 @@
     let bestIndex = -1;
     let bestDistance = Infinity;
     dataset.x.forEach((value, index) => {
-      const distance = Math.abs(value - targetX);
+      if (sclcActive() && !sclcPoint(value, dataset.y[index])) return;
+      const distance = Math.abs((sclcActive() ? Math.abs(value) : value) - targetX);
       if (Number.isFinite(distance) && distance < bestDistance) {
         bestDistance = distance;
         bestIndex = index;
@@ -1364,18 +1393,20 @@
 
   function buildTraces(datasets, exportMode) {
     const isJV = state.view === "JV";
-    const useLog = isJV && state.jvScale === "log";
+    const sclc = sclcActive();
+    const useLog = isJV && state.jvScale !== "linear";
     const traces = plottedDatasets(datasets).map((dataset) => {
       const style = curveStyle(dataset);
+      const x = sclc ? dataset.x.map((value, index) => sclcPoint(value, dataset.y[index]) ? Math.abs(value) : null) : dataset.x;
       return {
         uid: dataset.id,
         meta: { datasetId: dataset.id },
         visible: dataset.visible ? true : "legendonly",
-        x: dataset.x,
+        x,
         y: isJV && useLog
           ? dataset.y.map((value) => Math.abs(value) > 0 ? Math.abs(value) : null)
           : dataset.y,
-        customdata: dataset.y,
+        customdata: sclc ? dataset.x.map((value, index) => [value, dataset.y[index]]) : dataset.y,
         name: datasetDisplayLabel(dataset),
         type: "scatter",
         mode: "lines",
@@ -1385,13 +1416,13 @@
           color: style.color,
           width: exportMode ? 2.35 : 1.95,
           dash: style.dash,
-          shape: "spline",
+          shape: sclc ? "linear" : "spline",
           smoothing: 0.85
         },
         hovertemplate: isJV
           ? "<b>%{fullData.name}</b><br>Device: " + escapeHtml(dataset.device) +
             "<br>Point: " + escapeHtml(dataset.point) +
-            "<br>V = %{x:.3f} V<br>J = %{customdata:.4e} A cm⁻²<extra></extra>"
+            (sclc ? "<br>原始 V = %{customdata[0]:.4g} V<br>原始 J = %{customdata[1]:.4e} A cm⁻²" : "<br>V = %{x:.3f} V<br>J = %{customdata:.4e} A cm⁻²") + "<extra></extra>"
           : "<b>%{fullData.name}</b><br>Device: " + escapeHtml(dataset.device) +
             "<br>Point: " + escapeHtml(dataset.point) +
             "<br>λ = %{x:.0f} nm<br>EQE = %{y:.2f}%<extra></extra>"
@@ -1447,8 +1478,13 @@
     elements.chartEyebrow.textContent = isJV ? "CURRENT DENSITY" : "EXTERNAL QUANTUM EFFICIENCY";
     elements.chartTitle.value = isJV ? "JV 曲线" : "EQE 光谱";
     elements.scaleControl.hidden = !isJV;
-    elements.coordinateXLabel.textContent = isJV ? "横坐标 V" : "波长 λ (nm)";
+    syncSclcControls();
     elements.coordinateX.placeholder = isJV ? "例如 0.5" : "例如 1200";
+  }
+
+  function syncSclcControls() {
+    elements.sclcBranchControl.hidden = !sclcActive();
+    elements.coordinateXLabel.textContent = sclcActive() ? "横坐标 |V|" : state.view === "JV" ? "横坐标 V" : "波长 λ (nm)";
   }
 
   function setFitView(enabled) {
@@ -1563,6 +1599,10 @@
   }
 
   function openExportDialog(kind) {
+    if (kind === "origin-bundle" && sclcActive()) {
+      showToast("SCLC 双对数图可导出 PNG / SVG；如需 Origin 作图包，请先切换到线性或半对数模式。", true);
+      return;
+    }
     const fitExport = state.chartMode === "fit" && (kind === "image" || kind === "txt");
     if (fitExport) {
       if (!window.JVEQEDarkFit.hasResult()) {
@@ -1599,7 +1639,7 @@
       ? "这是交给 Origin Skill 的数据与作图配方，不是图片。Skill 会据此生成含图页的 .opju；如需 PNG/SVG，请点击“导出图片”。"
       : "";
     elements.exportFileName.value = kind === "image"
-      ? `${chartTitle}${state.view === "JV" && state.jvScale === "linear" ? "_线性" : ""}`
+      ? `${chartTitle}${sclcActive() ? `_SCLC_${state.sclcBranch === "negative" ? "反向" : "正向"}` : state.view === "JV" && state.jvScale === "linear" ? "_线性" : ""}`
       : (kind === "origin-bundle" ? `${state.view}_Origin作图_${date}` : `${state.view}_数据_${date}`);
     syncExportFolderUI();
     elements.exportDialog.showModal();
@@ -1768,6 +1808,10 @@
   }
 
   async function openCurrentViewInOrigin() {
+    if (sclcActive()) {
+      showToast("SCLC 双对数图可导出 PNG / SVG；如需一键打开 Origin，请先切换到线性或半对数模式。", true);
+      return;
+    }
     const datasets = plottedDatasets(currentDatasets(false));
     if (!datasets.length) {
       showToast("当前没有可交给 Origin 的可见曲线。", true);
@@ -1923,6 +1967,22 @@
   });
   elements.scaleControl.addEventListener("change", event => {
     state.jvScale = event.target.value;
+    if (sclcActive()) {
+      const datasets = currentDatasets(false);
+      if (!datasets.some(dataset => dataset.x.some((voltage, index) => sclcPoint(voltage, dataset.y[index])))) {
+        const alternative = state.sclcBranch === "positive" ? "negative" : "positive";
+        if (datasets.some(dataset => dataset.x.some((voltage, index) => sclcPoint(voltage, dataset.y[index], alternative)))) {
+          state.sclcBranch = alternative;
+          elements.sclcBranch.value = alternative;
+        }
+      }
+    }
+    syncSclcControls();
+    renderCurveList();
+    renderPlot();
+  });
+  elements.sclcBranch.addEventListener("change", () => {
+    state.sclcBranch = elements.sclcBranch.value;
     renderCurveList();
     renderPlot();
   });
@@ -2089,6 +2149,10 @@
     const targetX = Number(elements.coordinateX.value);
     if (!Number.isFinite(targetX)) {
       showToast("请先输入要标注的横坐标。", true);
+      return;
+    }
+    if (sclcActive() && targetX <= 0) {
+      showToast("SCLC 横坐标是电压绝对值，请输入大于 0 的 |V|。", true);
       return;
     }
     const datasets = currentDatasets(false);

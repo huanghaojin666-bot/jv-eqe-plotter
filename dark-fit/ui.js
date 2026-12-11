@@ -41,10 +41,12 @@
         </div>
         <section class="df-results">
           <div class="df-view-controls">
-            <div id="dfScale" class="axis-scale" role="group" aria-label="拟合图纵轴">
-              <label class="axis-scale-option"><input id="dfScaleLog" type="radio" name="fitScale" value="log" checked><span>对数 |J|</span></label>
+            <div id="dfScale" class="axis-scale" role="group" aria-label="拟合图坐标尺度">
+              <label class="axis-scale-option"><input type="radio" name="fitScale" value="log" checked><span>对数 |J|</span></label>
               <label class="axis-scale-option"><input type="radio" name="fitScale" value="linear"><span>线性 J</span></label>
+              <label class="axis-scale-option"><input type="radio" name="fitScale" value="sclc"><span>SCLC 双对数</span></label>
             </div>
+            <label id="dfSclcBranchControl" class="sclc-branch" hidden><span>扫压分支</span><select id="dfSclcBranch"><option value="positive">正向 (+V)</option><option value="negative">反向 (−V)</option></select></label>
             <label class="df-check"><input id="dfComponents" type="checkbox" checked>显示分量</label><span id="dfResultLabel">待拟合</span>
           </div>
           <div id="dfPlot" class="df-plot"></div>
@@ -65,7 +67,22 @@
     $("dfDataset").addEventListener("change", () => { clearResult(); showSource(); renderPlot(); });
     $("dfRun").addEventListener("click", runFit);
     $("dfStop").addEventListener("click", stop);
-    ["dfScale", "dfComponents"].forEach(id => $(id).addEventListener("change", renderPlot));
+    $("dfScale").addEventListener("change", () => {
+      const sclc = fitScale() === "sclc";
+      $("dfSclcBranchControl").hidden = !sclc;
+      if (sclc) {
+        const series = currentSeries();
+        const dataset = selectedDataset();
+        const voltage = series?.voltage ?? dataset?.x ?? [];
+        const current = series?.measured ?? dataset?.y ?? [];
+        const branch = $("dfSclcBranch");
+        const alternative = branch.value === "positive" ? "negative" : "positive";
+        if (!voltage.some((value, index) => sclcPoint(value, current[index], branch.value)) &&
+            voltage.some((value, index) => sclcPoint(value, current[index], alternative))) branch.value = alternative;
+      }
+      renderPlot();
+    });
+    ["dfSclcBranch", "dfComponents"].forEach(id => $(id).addEventListener("change", renderPlot));
     $("dfCandidate").addEventListener("change", () => {
       const choice = $("dfCandidate").value;
       state.manual = null;
@@ -170,8 +187,15 @@
     finally { busy(false); }
   }
   function currentSeries() { return state.display?.series || state.display?.fit?.series; }
-  function plotLayout({ residual = false, exportMode = false } = {}) {
-    const useLog = !residual && $("dfScaleLog").checked;
+  function fitScale() { return $("dfScale").querySelector("input:checked").value; }
+  function branchLabel() { return $("dfSclcBranch").value === "negative" ? "反向" : "正向"; }
+  function sclcPoint(voltage, current, branch) {
+    return Number.isFinite(voltage) && Number.isFinite(current) && current !== 0 && (branch === "negative" ? voltage < 0 : voltage > 0);
+  }
+  function plotLayout({ residual = false, exportMode = false, emptyBranch = false } = {}) {
+    const scale = residual ? "linear" : fitScale();
+    const sclc = scale === "sclc";
+    const useLog = scale !== "linear";
     const margin = residual ? { l: 88, r: 25, t: 24, b: 55 }
       : exportMode ? { l: 130, r: 60, t: 90, b: 100 }
         : { l: 88, r: 25, t: 24, b: 74 };
@@ -180,7 +204,7 @@
       margin,
       paper_bgcolor: "#fff", plot_bgcolor: "#fff", hovermode: "closest",
       font: { family: "Arial, Microsoft YaHei UI, sans-serif", color: "#172d4b", size: 12 },
-      xaxis: { title: { text: "Voltage (V)" }, showline: true, mirror: true, ticks: "outside", zeroline: true, gridcolor: "#e8edf4" },
+      xaxis: { title: { text: sclc ? "Voltage, |V| (V)" : "Voltage (V)" }, type: sclc ? "log" : "linear", showline: true, mirror: true, ticks: "outside", zeroline: !sclc, gridcolor: "#e8edf4", exponentformat: "power" },
       yaxis: { title: { text: residual ? "有符号残差 (A/cm²)" : useLog ? "|J| (A/cm²)" : "J (A/cm²)" }, type: useLog ? "log" : "linear", nticks: 7, showline: true, mirror: true, ticks: "outside", zeroline: true, gridcolor: "#e8edf4", exponentformat: "power" },
       legend: {
         orientation: "v", x: 0.04, xanchor: "left", y: 0.98, yanchor: "top",
@@ -188,28 +212,36 @@
         itemwidth: exportMode ? 54 : 42,
         font: { size: exportMode ? 19 : 13 }, traceorder: "normal"
       },
-      showlegend: !residual, annotations: []
+      showlegend: !residual, annotations: emptyBranch ? [{
+        xref: "paper", yref: "paper", x: 0.5, y: 0.5, showarrow: false,
+        text: "此扫压分支没有可绘制的非零数据点，请切换分支"
+      }] : []
     };
   }
   function plotTraces() {
     const series = currentSeries();
     const dataset = selectedDataset();
     if (!series && !dataset) return [];
-    const x = series?.voltage || dataset.x;
+    const voltage = series?.voltage || dataset.x;
     const values = series?.measured || dataset.y;
-    const useLog = $("dfScaleLog").checked;
+    const scale = fitScale();
+    const useLog = scale !== "linear";
+    const sclc = scale === "sclc";
+    const branch = $("dfSclcBranch").value;
     const view = values => useLog ? values.map(value => Math.abs(value) || null) : values;
+    const seriesX = currents => sclc ? voltage.map((value, index) => sclcPoint(value, currents[index], branch) ? Math.abs(value) : null) : voltage;
     const traces = [{
-      x, y: view(values), name: html(state.datasetDisplayLabel(dataset) || "实测"),
+      x: seriesX(values), y: view(values), name: html(state.datasetDisplayLabel(dataset) || "实测"),
       type: "scatter", mode: "markers",
       marker: { symbol: "circle-open", color: "#255d87", size: 6, line: { width: 1.4 } },
-      hovertemplate: `V=%{x:.4g} V<br>${useLog ? "|J|" : "J"}=%{y:.4e}<extra>%{fullData.name}</extra>`
+      customdata: sclc ? voltage.map((value, index) => [value, values[index]]) : undefined,
+      hovertemplate: sclc ? "原始 V=%{customdata[0]:.4g} V<br>原始 J=%{customdata[1]:.4e}<extra>%{fullData.name}</extra>" : `V=%{x:.4g} V<br>${useLog ? "|J|" : "J"}=%{y:.4e}<extra>%{fullData.name}</extra>`
     }];
     if (series) {
-      traces.push({ x, y: view(series.fitted), name: "J_Fitted", mode: "lines", line: { color: "#ed2525", dash: "solid", width: 2.5 } });
+      traces.push({ x: seriesX(series.fitted), y: view(series.fitted), name: "J_Fitted", mode: "lines", line: { color: "#ed2525", dash: "solid", width: 2.5 } });
       if ($("dfComponents").checked) {
         for (const { key, name, color, dash } of componentStyles) {
-          if (Array.isArray(series[key])) traces.push({ x, y: view(series[key]), name, mode: "lines", line: { color, dash, width: 2 } });
+          if (Array.isArray(series[key])) traces.push({ x: seriesX(series[key]), y: view(series[key]), name, mode: "lines", line: { color, dash, width: 2 } });
         }
       }
     }
@@ -217,7 +249,9 @@
   }
   function renderPlot() {
     if (!state.visible) return;
-    window.Plotly.react($("dfPlot"), plotTraces(), plotLayout(), { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["toImage", "lasso2d", "select2d"] });
+    const traces = plotTraces();
+    const emptyBranch = fitScale() === "sclc" && traces.length > 0 && !traces.some(trace => trace.x.some(value => value !== null));
+    window.Plotly.react($("dfPlot"), traces, plotLayout({ emptyBranch }), { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["toImage", "lasso2d", "select2d"] });
     const series = currentSeries();
     $("dfResidual").hidden = !series;
     if (series) window.Plotly.react($("dfResidual"), [{ x: series.voltage, y: series.fitted.map((value, index) => value - series.measured[index]), name: "拟合 − 实测", mode: "lines+markers", line: { color: "#9a4c39", width: 1 }, marker: { size: 3 } }], plotLayout({ residual: true }), { responsive: true, displaylogo: false });
@@ -245,7 +279,7 @@
   }
   function exportTitle({ image = false } = {}) {
     const name = state.input?.dataset?.label || "暗电流";
-    const scaleSuffix = image && !$("dfScaleLog").checked ? "_线性" : "";
+    const scaleSuffix = !image ? "" : fitScale() === "sclc" ? `_SCLC_${branchLabel()}` : fitScale() === "linear" ? "_线性" : "";
     return `${name.replace(/[<>:"/\\|?*]/g, "_")}_暗电流${state.manual ? "_手动预览" : "_拟合"}${scaleSuffix}`;
   }
   function exportError(error) { if (error?.name !== "AbortError") status(`导出失败：${error.message}`, true); }
@@ -276,9 +310,11 @@
     document.body.appendChild(target);
     try {
       const traces = plotTraces();
+      const emptyBranch = fitScale() === "sclc" && !traces.some(trace => trace.x.some(value => value !== null));
+      const sclcTitle = fitScale() === "sclc" ? ` · SCLC ${branchLabel()}` : "";
       const layout = {
-        ...plotLayout({ exportMode: true }), width: 1600,
-        title: { text: html(`${state.input.dataset.label} · 暗电流${state.manual ? "手动预览" : "拟合"}`), font: { size: 25 } },
+        ...plotLayout({ exportMode: true, emptyBranch }), width: 1600,
+        title: { text: html(`${state.input.dataset.label} · 暗电流${state.manual ? "手动预览" : "拟合"}${sclcTitle}`), font: { size: 25 } },
         font: { size: 18 }
       };
       await window.Plotly.newPlot(target, traces, layout, { staticPlot: true });
