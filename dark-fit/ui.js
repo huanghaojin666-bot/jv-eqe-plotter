@@ -2,6 +2,7 @@
   "use strict";
   const scriptURL = document.currentScript.src;
   const $ = id => document.getElementById(id);
+  const { isPoint: sclcPoint, syncBranchSelection, branchLabel } = window.JVEQESclc;
   const html = value => String(value == null ? "" : value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const scientific = value => Number.isFinite(Number(value)) && value !== null ? Number(value).toExponential(4) : "—";
   const percent = value => Number.isFinite(Number(value)) && value !== null ? `${Number(value).toFixed(2)}%` : "—";
@@ -14,6 +15,7 @@
     { key: "extra_current", name: "J_Extra", color: "#bb5a86", dash: "dash" }
   ];
   const state = { datasets: [], fingerprint: "", visible: false, onClose: null, saveBlob: null, prepareSave: null, datasetDisplayLabel: dataset => dataset.label, worker: null, sequence: 0, pending: null, busy: false, automatic: null, display: null, manual: null, input: null };
+  let sclcBranch = "positive";
 
   function createPanel() {
     if ($("darkFitPanel")) return;
@@ -46,7 +48,7 @@
               <label class="axis-scale-option"><input type="radio" name="fitScale" value="linear"><span>线性 J</span></label>
               <label class="axis-scale-option"><input type="radio" name="fitScale" value="sclc"><span>SCLC 双对数</span></label>
             </div>
-            <label id="dfSclcBranchControl" class="sclc-branch" hidden><span>扫压分支</span><select id="dfSclcBranch"><option value="positive">正向 (+V)</option><option value="negative">反向 (−V)</option></select></label>
+            <label id="dfSclcBranchControl" class="sclc-branch" hidden><span>扫压分支</span><select id="dfSclcBranch"><option value="auto">自动</option><option value="positive">正向 (+V)</option><option value="negative">反向 (−V)</option></select></label>
             <label class="df-check"><input id="dfComponents" type="checkbox" checked>显示分量</label><span id="dfResultLabel">待拟合</span>
           </div>
           <div id="dfPlot" class="df-plot"></div>
@@ -67,22 +69,7 @@
     $("dfDataset").addEventListener("change", () => { clearResult(); showSource(); renderPlot(); });
     $("dfRun").addEventListener("click", runFit);
     $("dfStop").addEventListener("click", stop);
-    $("dfScale").addEventListener("change", () => {
-      const sclc = fitScale() === "sclc";
-      $("dfSclcBranchControl").hidden = !sclc;
-      if (sclc) {
-        const series = currentSeries();
-        const dataset = selectedDataset();
-        const voltage = series?.voltage ?? dataset?.x ?? [];
-        const current = series?.measured ?? dataset?.y ?? [];
-        const branch = $("dfSclcBranch");
-        const alternative = branch.value === "positive" ? "negative" : "positive";
-        if (!voltage.some((value, index) => sclcPoint(value, current[index], branch.value)) &&
-            voltage.some((value, index) => sclcPoint(value, current[index], alternative))) branch.value = alternative;
-      }
-      renderPlot();
-    });
-    ["dfSclcBranch", "dfComponents"].forEach(id => $(id).addEventListener("change", renderPlot));
+    ["dfScale", "dfSclcBranch", "dfComponents"].forEach(id => $(id).addEventListener("change", renderPlot));
     $("dfCandidate").addEventListener("change", () => {
       const choice = $("dfCandidate").value;
       state.manual = null;
@@ -188,10 +175,6 @@
   }
   function currentSeries() { return state.display?.series || state.display?.fit?.series; }
   function fitScale() { return $("dfScale").querySelector("input:checked").value; }
-  function branchLabel() { return $("dfSclcBranch").value === "negative" ? "反向" : "正向"; }
-  function sclcPoint(voltage, current, branch) {
-    return Number.isFinite(voltage) && Number.isFinite(current) && current !== 0 && (branch === "negative" ? voltage < 0 : voltage > 0);
-  }
   function plotLayout({ residual = false, exportMode = false, emptyBranch = false } = {}) {
     const scale = residual ? "linear" : fitScale();
     const sclc = scale === "sclc";
@@ -227,9 +210,8 @@
     const scale = fitScale();
     const useLog = scale !== "linear";
     const sclc = scale === "sclc";
-    const branch = $("dfSclcBranch").value;
     const view = values => useLog ? values.map(value => Math.abs(value) || null) : values;
-    const seriesX = currents => sclc ? voltage.map((value, index) => sclcPoint(value, currents[index], branch) ? Math.abs(value) : null) : voltage;
+    const seriesX = currents => sclc ? voltage.map((value, index) => sclcPoint(value, currents[index], sclcBranch) ? Math.abs(value) : null) : voltage;
     const traces = [{
       x: seriesX(values), y: view(values), name: html(state.datasetDisplayLabel(dataset) || "实测"),
       type: "scatter", mode: "markers",
@@ -249,10 +231,16 @@
   }
   function renderPlot() {
     if (!state.visible) return;
-    const traces = plotTraces();
-    const emptyBranch = fitScale() === "sclc" && traces.length > 0 && !traces.some(trace => trace.x.some(value => value !== null));
-    window.Plotly.react($("dfPlot"), traces, plotLayout({ emptyBranch }), { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["toImage", "lasso2d", "select2d"] });
     const series = currentSeries();
+    const sclc = fitScale() === "sclc";
+    $("dfSclcBranchControl").hidden = !sclc;
+    if (sclc) {
+      const dataset = series ? { x: series.voltage, y: series.measured } : selectedDataset();
+      sclcBranch = syncBranchSelection($("dfSclcBranch"), dataset ? [dataset] : []);
+    }
+    const traces = plotTraces();
+    const emptyBranch = sclc && traces.length > 0 && !traces.some(trace => trace.x.some(value => value !== null));
+    window.Plotly.react($("dfPlot"), traces, plotLayout({ emptyBranch }), { responsive: true, displaylogo: false, modeBarButtonsToRemove: ["toImage", "lasso2d", "select2d"] });
     $("dfResidual").hidden = !series;
     if (series) window.Plotly.react($("dfResidual"), [{ x: series.voltage, y: series.fitted.map((value, index) => value - series.measured[index]), name: "拟合 − 实测", mode: "lines+markers", line: { color: "#9a4c39", width: 1 }, marker: { size: 3 } }], plotLayout({ residual: true }), { responsive: true, displaylogo: false });
   }
@@ -279,7 +267,7 @@
   }
   function exportTitle({ image = false } = {}) {
     const name = state.input?.dataset?.label || "暗电流";
-    const scaleSuffix = !image ? "" : fitScale() === "sclc" ? `_SCLC_${branchLabel()}` : fitScale() === "linear" ? "_线性" : "";
+    const scaleSuffix = !image ? "" : fitScale() === "sclc" ? `_SCLC_${branchLabel(sclcBranch)}` : fitScale() === "linear" ? "_线性" : "";
     return `${name.replace(/[<>:"/\\|?*]/g, "_")}_暗电流${state.manual ? "_手动预览" : "_拟合"}${scaleSuffix}`;
   }
   function exportError(error) { if (error?.name !== "AbortError") status(`导出失败：${error.message}`, true); }
@@ -311,7 +299,7 @@
     try {
       const traces = plotTraces();
       const emptyBranch = fitScale() === "sclc" && !traces.some(trace => trace.x.some(value => value !== null));
-      const sclcTitle = fitScale() === "sclc" ? ` · SCLC ${branchLabel()}` : "";
+      const sclcTitle = fitScale() === "sclc" ? ` · SCLC ${branchLabel(sclcBranch)}` : "";
       const layout = {
         ...plotLayout({ exportMode: true, emptyBranch }), width: 1600,
         title: { text: html(`${state.input.dataset.label} · 暗电流${state.manual ? "手动预览" : "拟合"}${sclcTitle}`), font: { size: 25 } },

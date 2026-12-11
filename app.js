@@ -525,6 +525,7 @@
   }
 
   function renderCurveList() {
+    syncSclcControls();
     const datasets = currentDatasets(true);
     if (!datasets.length) {
       elements.curveList.innerHTML = `<p class="empty-list">当前分类下还没有曲线。</p>`;
@@ -636,9 +637,8 @@
 
   function sclcActive() { return state.view === "JV" && state.jvScale === "sclc"; }
 
-  function sclcPoint(voltage, current, branch = state.sclcBranch) {
-    return Number.isFinite(voltage) && Number.isFinite(current) && current !== 0 &&
-      (branch === "negative" ? voltage < 0 : voltage > 0);
+  function sclcPoint(voltage, current) {
+    return window.JVEQESclc.isPoint(voltage, current, state.sclcBranch);
   }
 
   function sclcAxisValues(datasets, key) {
@@ -919,7 +919,7 @@
     }];
     return {
       title: {
-        text: exportMode ? `<b>${title}${sclcActive() ? ` · SCLC ${state.sclcBranch === "negative" ? "反向" : "正向"}` : ""}</b>` : "",
+        text: exportMode ? `<b>${title}${sclcActive() ? ` · SCLC ${window.JVEQESclc.branchLabel(state.sclcBranch)}` : ""}</b>` : "",
         x: 0.06,
         xanchor: "left",
         y: 0.97,
@@ -1444,8 +1444,11 @@
 
     elements.chartEmpty.hidden = state.datasets.length > 0;
     elements.plot.hidden = state.datasets.length === 0;
+    const pointCount = sclcActive()
+      ? traces.filter(trace => trace.visible === true).reduce((sum, trace) => sum + trace.x.filter(value => value !== null).length, 0)
+      : datasets.reduce((sum, item) => sum + item.x.length, 0);
     elements.chartMeta.textContent = datasets.length
-      ? `${datasets.length} 条可见曲线 · ${datasets.reduce((sum, item) => sum + item.x.length, 0)} 个数据点`
+      ? `${datasets.length} 条可见曲线 · ${pointCount} 个数据点`
       : (state.datasets.length ? "当前筛选下没有可见曲线" : "尚未导入数据");
 
     if (!state.datasets.length) {
@@ -1478,13 +1481,14 @@
     elements.chartEyebrow.textContent = isJV ? "CURRENT DENSITY" : "EXTERNAL QUANTUM EFFICIENCY";
     elements.chartTitle.value = isJV ? "JV 曲线" : "EQE 光谱";
     elements.scaleControl.hidden = !isJV;
-    syncSclcControls();
     elements.coordinateX.placeholder = isJV ? "例如 0.5" : "例如 1200";
   }
 
   function syncSclcControls() {
-    elements.sclcBranchControl.hidden = !sclcActive();
-    elements.coordinateXLabel.textContent = sclcActive() ? "横坐标 |V|" : state.view === "JV" ? "横坐标 V" : "波长 λ (nm)";
+    const sclc = sclcActive();
+    elements.sclcBranchControl.hidden = !sclc;
+    elements.coordinateXLabel.textContent = sclc ? "横坐标 |V|" : state.view === "JV" ? "横坐标 V" : "波长 λ (nm)";
+    if (sclc) state.sclcBranch = window.JVEQESclc.syncBranchSelection(elements.sclcBranch, currentDatasets(false));
   }
 
   function setFitView(enabled) {
@@ -1639,7 +1643,7 @@
       ? "这是交给 Origin Skill 的数据与作图配方，不是图片。Skill 会据此生成含图页的 .opju；如需 PNG/SVG，请点击“导出图片”。"
       : "";
     elements.exportFileName.value = kind === "image"
-      ? `${chartTitle}${sclcActive() ? `_SCLC_${state.sclcBranch === "negative" ? "反向" : "正向"}` : state.view === "JV" && state.jvScale === "linear" ? "_线性" : ""}`
+      ? `${chartTitle}${sclcActive() ? `_SCLC_${window.JVEQESclc.branchLabel(state.sclcBranch)}` : state.view === "JV" && state.jvScale === "linear" ? "_线性" : ""}`
       : (kind === "origin-bundle" ? `${state.view}_Origin作图_${date}` : `${state.view}_数据_${date}`);
     syncExportFolderUI();
     elements.exportDialog.showModal();
@@ -1967,22 +1971,10 @@
   });
   elements.scaleControl.addEventListener("change", event => {
     state.jvScale = event.target.value;
-    if (sclcActive()) {
-      const datasets = currentDatasets(false);
-      if (!datasets.some(dataset => dataset.x.some((voltage, index) => sclcPoint(voltage, dataset.y[index])))) {
-        const alternative = state.sclcBranch === "positive" ? "negative" : "positive";
-        if (datasets.some(dataset => dataset.x.some((voltage, index) => sclcPoint(voltage, dataset.y[index], alternative)))) {
-          state.sclcBranch = alternative;
-          elements.sclcBranch.value = alternative;
-        }
-      }
-    }
-    syncSclcControls();
     renderCurveList();
     renderPlot();
   });
   elements.sclcBranch.addEventListener("change", () => {
-    state.sclcBranch = elements.sclcBranch.value;
     renderCurveList();
     renderPlot();
   });

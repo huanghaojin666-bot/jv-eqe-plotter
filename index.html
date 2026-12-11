@@ -145,7 +145,7 @@
               <label class="axis-scale-option"><input type="radio" name="jvScale" value="linear"><span>线性 J</span></label>
               <label class="axis-scale-option"><input type="radio" name="jvScale" value="sclc"><span>SCLC 双对数</span></label>
             </div>
-            <label id="sclcBranchControl" class="sclc-branch" hidden><span>扫压分支</span><select id="sclcBranch"><option value="positive">正向 (+V)</option><option value="negative">反向 (−V)</option></select></label>
+            <label id="sclcBranchControl" class="sclc-branch" hidden><span>扫压分支</span><select id="sclcBranch"><option value="auto">自动</option><option value="positive">正向 (+V)</option><option value="negative">反向 (−V)</option></select></label>
             <button id="downloadTxtButton" class="button button-secondary button-small" type="button" title="导出的 TXT 可直接重新导入本网站">导出 TXT</button>
             <button id="downloadExcelButton" class="button button-secondary button-small" type="button" title="导出可直接拖入 Origin 作图的 Excel">导出 Excel（Origin）</button>
             <button id="openOriginButton" class="button button-primary button-small" type="button" title="生成可编辑 .opju 并用 Origin 打开">一键生成并打开 Origin</button>
@@ -334,8 +334,9 @@
   <script src="vendor/plotly.min.js?v=20260613"></script>
   <script src="parser.js?v=20261026-1"></script>
   <script src="exporter.js?v=20260925-4"></script>
-  <script src="dark-fit/ui.js?v=20261211-1"></script>
+  <script src="assets/sclc.js?v=20261211-2"></script>
+  <script src="dark-fit/ui.js?v=20261211-2"></script>
   <script src="file-save.js?v=20261118-1"></script>
-  <script src="app.js?v=20261211-1"></script>
+  <script src="app.js?v=20261211-2"></script>
 </body>
 </html>
